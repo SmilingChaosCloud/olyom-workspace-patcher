@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OlyWalnut.dll kernel map</title>
+<meta name="claude:search" content="Reverse-engineering notes on OlyWalnut.dll, the raw develop engine OM Workspace uses for OM-1, OM-1 II and OM-3 files. Lists each kernel in pipeline order with its address and role, the ISP registers that tune it, measured effects on detail, halos and colour edges, hook points, and matching tables in camera firmware. Plain grey reference page with boxed sections and tables.">
+<style>
+  :root { color-scheme:light dark; --bg:light-dark(#d4d4d4,#1e1e1e); --panel:light-dark(#e6e6e6,#2a2a2a); --line:light-dark(#7a7a7a,#6a6a6a); --soft:light-dark(#a9a9a9,#555); --ink:light-dark(#000,#f0f0f0); --dim:light-dark(#444,#b4b4b4); --hi:light-dark(#f4f4f4,#333); --ok:light-dark(#1d6b2c,#6fc27f); --bad:light-dark(#a1241b,#ef7f75); }
+  :root[data-theme=light] { color-scheme:light; } :root[data-theme=dark] { color-scheme:dark; }
+  * { box-sizing:border-box; min-width:0; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 Arial, Helvetica, sans-serif; overflow-x:clip; }
+  main { max-width:920px; margin:0 auto; padding:24px 16px 40px; }
+  h1 { font-size:24px; margin:0 0 4px; font-weight:650; }
+  .sub { margin:0 0 16px; color:var(--dim); max-width:70ch; }
+  section { background:var(--panel); border:1px solid var(--line); padding:14px 16px 16px; margin-bottom:14px; }
+  h2 { font-size:17px; margin:0 0 10px; font-weight:650; } h3 { font-size:15px; margin:14px 0 6px; font-weight:650; }
+  p { margin:0 0 8px; max-width:78ch; } ul, ol { margin:4px 0 8px; padding-left:20px; max-width:78ch; } li { margin-bottom:4px; }
+  code, .m { font-family:"Lucida Console", Monaco, monospace; font-size:12.5px; overflow-wrap:anywhere; }
+  .note { font-size:13px; color:var(--dim); }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; margin:6px 0 8px; background:var(--hi); }
+  th { text-align:left; font-weight:650; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:bottom; }
+  td { padding:6px 8px; border-bottom:1px solid var(--soft); vertical-align:top; }
+  td.m, td .m { white-space:normal; }
+  .scroll { overflow-x:auto; }
+  dl { display:grid; grid-template-columns:9rem minmax(0,1fr); gap:3px 12px; margin:0; font-size:14px; }
+  dt { color:var(--dim); } dd { margin:0; overflow-wrap:anywhere; }
+  nav { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px; }
+  nav a { color:var(--ink); background:#fff0; border:1px solid var(--line); padding:4px 10px; text-decoration:none; font-size:13.5px; }
+  nav a:hover { background:var(--ink); color:var(--bg); }
+  a:focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
+  html { scroll-padding-top:16px; scroll-behavior:smooth; }
+  @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; transition:none!important; } html { scroll-behavior:auto; } }
+  @media (max-width:600px) { table { font-size:13px; } .stack thead { display:none; } .stack tr { display:grid; padding-block:8px; border-bottom:1px solid var(--soft); } .stack td { display:flow-root; border:0; padding:2px 8px; padding-inline-start:8.5em; } .stack td::before { content:attr(data-l); float:inline-start; width:7.5em; margin-inline-start:-8em; color:var(--dim); font:13px Arial, Helvetica, sans-serif; } .stack td:empty { display:none; } dl { grid-template-columns:1fr; } dt { margin-top:6px; } }
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+  <h1>OlyWalnut.dll kernel map</h1>
+  <p class="sub">Reverse-engineering notes on <code>OlyWalnut.dll</code>, the develop engine OM Workspace uses for OM-1, OM-1 II and OM-3 raw files: what each kernel does, where detail, halos and colour edges come from, and how the same blocks appear in camera firmware.</p>
+
+  <nav aria-label="Sections">
+    <a href="#summary">Summary</a><a href="#pipeline">Pipeline</a><a href="#detail">Detail path</a><a href="#demosaic">Demosaic</a><a href="#late">FLAT block and pyramid</a><a href="#colour">Colour edges</a><a href="#registers">Registers</a><a href="#approaches">Patch approaches</a><a href="#hooks">Hook notes</a><a href="#firmware">Camera firmware</a><a href="#pomegranate">PEN-F engine</a><a href="#batch">cmdBatch</a><a href="#open">Open questions</a>
+  </nav>
+
+  <section>
+    <h2>Reference file</h2>
+    <dl>
+      <dt>File</dt><dd><code>OlyWalnut.dll</code> from OM Workspace 2.5W</dd>
+      <dt>Size</dt><dd>2,620,088 bytes</dd>
+      <dt>SHA-256</dt><dd class="m">a4aca74c0854bbb4c542dedc0b5b771e4257ee11cbb5ec997b5abd1f0f67fa50</dd>
+      <dt>Addresses</dt><dd>RVAs (image base 0x180000000). In <code>.text</code>, file offset = RVA - 0xC00.</dd>
+      <dt>Kernels</dt><dd>161 OpenMP kernels in the DLL; an export runs 44 (ISO 100) to 61 (ISO 200) of them.</dd>
+      <dt>Methods</dt><dd>Dispatch logging on <code>_vcomp_fork</code>, no-op probes of single kernels, dumps of plane contents between kernels, register logging and override at the register setter, and C ports checked bit for bit against the dumps.</dd>
+    </dl>
+  </section>
+
+  <section id="summary">
+    <h2>Summary</h2>
+    <ul>
+      <li><b>Two images meet at the end.</b> A soft colour base comes from a fixed linear demosaic; a separate, signed, luma-only detail plane is computed from the raw mosaic. They are combined once, in <code>0x1722c0</code>. Colour is never sharpened.</li>
+      <li><b>The demosaic loses about a third of the fine detail</b> compared with bilinear or RCD on the same mosaic. The detail plane (roughly a σ 0.5 px unsharp mask at high gain) makes up for it, and is where most halos start.</li>
+      <li><b>Low-contrast detail is removed after the combine</b> by the FLAT block (ISO 200 and up only) and the multi-scale pyramid noise reduction, which is always on. The pyramid's half-resolution luma band makes most of the dark rim next to bright edges.</li>
+      <li><b>Colour edges stay at optical width</b> (about 4.5-5 px), centred on the luma edge, and the pyramid keeps colour at half resolution at best. Against sharpened luma this reads as a pale outline on the bright side of coloured edges.</li>
+      <li><b>Nothing after Walnut changes the image.</b> OlyPoplar only converts the final 16-bit YCbCr planes to RGB.</li>
+      <li><b>The cameras run the same design.</b> E-P7, PEN-F and OM-3 firmware hold the same YC1 tables and register words, so register findings transfer to the bodies.</li>
+    </ul>
+    <p class="note">Walnut behaves like a software copy of the camera's image processor: small-window integer blocks, each tuned on its own, with later blocks correcting earlier ones (wide demosaic colour, then a false-colour damper; sharpening, then clips). Many useful changes weaken those corrections.</p>
+  </section>
+
+  <section id="pipeline">
+    <h2>Pipeline in dispatch order</h2>
+    <p><code>0x173900</code> runs between most kernels (a utility or barrier) and is left out below. No-op = the kernel's dispatch skipped.</p>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Stage</th><th>Kernels</th><th>What it does</th></tr></thead>
+      <tbody>
+      <tr><td>Setup</td><td class="m">0x184800 (once) 0x165d00 0x173860 0x17ac00 0x16a9b0</td><td>Frame setup. Walnut builds its own planes from the raw mosaic (string at <code>0x138798</code>: "BayerRAW input. Make Flat inside."). No-op of <code>0x16a9b0</code> renders black.</td></tr>
+      <tr><td>Lens and CA</td><td class="m">0x177990</td><td>Bayer-domain geometric resampler (18-bit fixed-point coordinates, CFA-parity aware) for distortion and lateral CA, driven by <code>CCA1_*</code> registers. Green stays put; red and blue move. No-op gives a bright, bluish image.</td></tr>
+      <tr><td>Tile ×4: demosaic</td><td class="m">0x16cca0 0x16efd0 0x16f8b0</td><td>Fixed linear demosaic, then activity map and edge-gated false-colour damper. See <a href="#demosaic">Demosaic</a>.</td></tr>
+      <tr><td>Tile ×4: detail plane</td><td class="m">0x16ffa0 0x1700e0 0x170730 0x1717f0 0x171960 0x170ed0 0x171b90 0x171600 0x170930</td><td>Builds the signed luma detail plane from the mosaic. See <a href="#detail">Detail path</a>. <code>0x173750</code> and <code>0x16c9e0</code> also run per tile; not characterised.</td></tr>
+      <tr><td>Colour</td><td class="m">0x1762c0 ×3 0x177690 0x16a200 0x16a380 0x16b900</td><td>Assemble the full frame, chroma gains (no-op of either lowers saturation), colour matrix <code>0x16a380</code>, gamma <code>0x16b900</code>: linear B, G, R in (args 35-37), 12-bit B', G', R' out (args 32-34). No-op of the gamma leaves a black frame with only the detail plane.</td></tr>
+      <tr><td>Final combine</td><td class="m">0x1722c0 0x1696c0 0x169c50</td><td>Adds the detail plane to Y and outputs Y, Cb, Cr. No-op of <code>0x1722c0</code> or <code>0x169c50</code> renders green; <code>0x169c50</code> also changes the Sharpness slider's range. <code>0x1696c0</code>: no visible effect.</td></tr>
+      <tr><td>FLAT block (ISO 200+)</td><td class="m">0x17c8d0 0x17c450 0x184670 0x180930 0x17cbf0 0x17ca40 0x17fe00 0x17d910 0x17c790 0x17ce20 0x17d170 0x182700 0x17d660 0x180cf0 0x181a10 0x17df80 0x169780 ×4</td><td>Skipped at ISO 100 (Low). Acts as one unit. See <a href="#late">FLAT block and pyramid</a>.</td></tr>
+      <tr><td>Pyramid</td><td class="m">0x18a520 0x18af30 0x18adf0 0x1927b0 0x18b290 0x191f90 0x165eb0 0x18b4b0 0x18a770 0x18aa30 0x18c690 0x184a80</td><td>Multi-scale split, per-level filtering and merge: Workspace's noise reduction for luma and colour.</td></tr>
+      <tr><td>Output</td><td class="m">0x165dc0 0x1923d0 0x164230</td><td>Packer <code>0x164230</code> (called once, from <code>0x4a2d0</code>) hands 16-bit Y, Cb, Cr (chroma biased 32768) to OlyPoplar, which converts to RGB (BT.601). Exports leave the packer's own RGB conversion off.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">Internal units: edge LUT 10-bit in and out; detail path 12-bit (mixer clamps 0xFFF); detail is added to a 10-bit Y and scaled ×64; final planes and pyramid 16-bit (merge clamps 0xFFFF); export 16-bit TIFF.</p>
+  </section>
+
+  <section id="detail">
+    <h2>YC1 detail path</h2>
+    <p>Ported to C and matched bit for bit against plane dumps (50,176 of 50,176 pixels from the mosaic to the final detail). Engine offsets in brackets are where each register's value sits in the engine structure; names and bit fields come from the descriptor table at <code>0x1d1370</code>.</p>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Step</th><th>Operation</th><th>Registers and fields</th></tr></thead>
+      <tbody>
+      <tr><td class="m">input</td><td>Mosaic M = <code>0x177990</code> output = ((raw16 - OB·4)·WB + r) &gt;&gt; 9</td><td></td></tr>
+      <tr><td class="m">0x16ffa0</td><td>Tone LUT on the mosaic (1024 entries)</td><td>KX1-7 (×4), KY1-7, A0-7 (/512), cap 1023 [+0x1830, +0x1854, +0x1874]</td></tr>
+      <tr><td class="m">0xe8bc0</td><td>H/V direction weight on M&gt;&gt;2 (not forked)</td><td>BPF_GNP [+0x1bac]</td></tr>
+      <tr><td class="m">0x1700e0</td><td>H and V second differences on the toned luma</td><td>CFA phase table <code>0x1f7598</code></td></tr>
+      <tr><td class="m">0x170730</td><td>H/V blend by the GW table</td><td>GW (<code>0xee630</code>) [+0x1aac], BPF_VGAIN / HGAIN [+0x1bbc, +0x1bb8]</td></tr>
+      <tr><td class="m">0xe9720</td><td>6×6 P and Q planes (not forked)</td><td></td></tr>
+      <tr><td class="m">0x1717f0</td><td>Diagonal indicator</td><td>BPF_BNP [+0x1bb4]</td></tr>
+      <tr><td class="m">0x171960</td><td>Gain = BW2[|diag|] × BW1[|w - 64|] / 128</td><td>BW2 (<code>0xeed60</code>) [+0x1b6c], BW1 (<code>0xeeb30</code>) [+0x1b2c]</td></tr>
+      <tr><td class="m">0x170ed0</td><td>Diagonal weight on M&gt;&gt;2</td><td>BPF_YNP [+0x1bb0]</td></tr>
+      <tr><td class="m">0x171b90</td><td>Diagonal blend by the YW table</td><td>YW</td></tr>
+      <tr><td class="m">0x171600</td><td>hv + (diag·DGAIN/128 - hv)·gain/128</td><td>BPF_DGAIN</td></tr>
+      <tr><td class="m">0x170930</td><td>Adds a colour-edge boost: same-colour 6×6 Laplacians (<code>0xf1c20</code>, <code>0xf1d70</code>) × gains from |R-G| and |B-G|</td><td>ERWT/ERWA/ERWM, EBWT/EBWA/EBWM [+0x1ca0 to +0x1cb4]</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Final combine 0x1722c0</h3>
+    <p>Per pixel it calls CYC1 virtual methods (vtable <code>0x242290</code>):</p>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Method</th><th>Role</th></tr></thead>
+      <tbody>
+      <tr><td class="m">0xf2910 [+0x58]</td><td>RGB to Y (10-bit), Cb, Cr</td></tr>
+      <tr><td class="m">0xcba60 [+0x68]</td><td>Y tone LUT</td></tr>
+      <tr><td class="m">0xf2a30 [+0x78]</td><td>Per-pixel colour suppression gain (128 = 1×). Forcing 1× changes nothing visible.</td></tr>
+      <tr><td class="m">0xf2ba0 [+0x88]</td><td>Detail shaper: ES, A (coring), KEDGE (gain), ECLP / ECLN (positive and negative clip, stock 144 / 384), ESEL (negates the clipped detail, at <code>0x171fce</code>) [+0x1bec to +0x1bfc]</td></tr>
+      <tr><td class="m">0xf2e00 [+0xa8]</td><td>Gain path for pixels whose gain-control input exceeds YEG_GAIN_TH (127), limited by YEG_LIMIT_P/N. Almost every pixel takes the pass-through branch at <code>0xf2e6a</code>.</td></tr>
+      <tr><td class="m">0xf2e80 [+0xb8]</td><td>Y = tone(base Y + detail), with the detail read at <code>0xf2eb7</code> and added at <code>0xf2ec0</code>; Cb/Cr = tone(base chroma × the +0x78 gain). Detail never reaches colour.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">Registration: colour and detail pixel (x, y) = mosaic (x + 3, y + 3); demosaic output = mosaic + 2; damper output = demosaic + 1. Colour container slots 0, 1, 2 = B, G, R.</p>
+  </section>
+
+  <section id="demosaic">
+    <h2>Demosaic and false-colour damper</h2>
+    <h3>0x16cca0 demosaic</h3>
+    <ul>
+      <li>Forked from <code>0xea380</code> (callers <code>0xc9ef0</code>, <code>0xfe810</code>) once per tile. All three vtables (<code>0x214a58</code>, <code>0x241978</code>, <code>0x242428</code>) lead to it, and it has no mode test.</li>
+      <li>Linear, four CFA phases, raw window rows -2 to +3 in a 6×6 footprint. Writes G and both colours in one pass; output (x, y) comes from input centred at (x + 2, y + 2). Colour = G + a colour difference averaged over the whole window. OM's G sits about half a pixel down-right of a raw G site.</li>
+      <li><b>No register controls it.</b> It reads only geometry (<code>+0x1c00</code>, <code>+0x1c04</code>, <code>+0x1d44</code>), the clamp flag <code>+0x74</code> (0x3fff or 0x3ffc) and parity <code>+0x10</code>. YC1_DEMO_SEL (register 0x411 bit 24) is written as 0; setting it to 1 renders bit-identical, so the hardware's alternative demosaic is not implemented here.</li>
+      <li>Planes: ids at <code>+0x638</code> (colour at quad position 0), <code>+0x639</code> (G), <code>+0x63a</code> (colour at position 3); descriptors at <code>+0xe8 + id·0x110</code> (24-byte row entries; width <code>+0x104</code>, rows <code>+0x108</code>). History rows from the previous tile sit in an embedded descriptor at <code>+0xf8</code> (split row at <code>+0x214</code>).</li>
+      <li>Tiles on the OM-3: 4 tiles of 1030 input rows, width 5318 (the padded 5312 frame + 6); tile k row 0 = tile k-1 row 1024. The input is already white-balanced.</li>
+      <li>Fine detail measured on the same mosaic (water texture): OM 48, after the damper 43; bilinear 72, RCD 72, an edge-aware demosaic 77. Edge width: OM 4.59 px, bilinear 4.27, edge-aware 3.98.</li>
+    </ul>
+    <h3>0x16efd0 activity map, 0x16f8b0 damper</h3>
+    <p>The damper (parent <code>0xea4c0</code>) is the FCS block. Per pixel it pulls R and B toward each other by</p>
+    <p class="m">min(|R-B|/2, FCSLMT, max(FCSCB1 + FCSCA1·act/16, FCSCB2 + FCSCA2·act/16))<br>× (1 - clamp((G - FCSKGO)·FCSKGG/256)/256) × (1 - clamp((min(R,B) - FCSKRBO)·FCSKRBG/256)/256)</p>
+    <p>with act = 2×2 activity + (per-pixel noise word &gt;&gt; FCSCS). Stock values: FCSLMT 4092 [+0x1bc4], FCSCS 13, FCSCA1 16, FCSCA2 0, FCSCB1 -120, FCSCB2 4, FCSKGG 64, FCSKGO 2000, FCSKRBG 0, FCSKRBO 0 [to +0x1be8]. The strength shift is an immediate at <code>0x16fe30</code> (sar at <code>0x16fe33</code>). YC1_FALSE_COLOR_SUPPRESSION is written as 0, yet the damper runs, so that flag does not gate this kernel.</p>
+    <p>It suppresses moiré and false colour and does not cause outlines, but it is the main loss of colour on thin coloured lines: saturation kept (1 = scene) 0.37 stock, 0.59 with the damper off; about 0.7 is the most a 20 MP Bayer sensor can carry.</p>
+  </section>
+
+  <section id="late">
+    <h2>FLAT block and multi-scale pyramid</h2>
+    <h3>FLAT block (ISO 200 and up)</h3>
+    <ul>
+      <li>Skipped at OM-3 ISO 100 (Low); runs at ISO 200 on the OM-1 and OM-3 with identical dispatch logs. ISO 200 adds 248 FLAT_* registers.</li>
+      <li>One unit: a no-op of any probed kernel (<code>0x17c8d0</code>, <code>0x180930</code>, <code>0x17c450</code>, <code>0x17d660</code>) gives the same softer, weaker-halo result.</li>
+      <li><code>0x169780</code> copies the block's four planes back (plane 0, about luma, carries 80% of the effect). Blending at that copy gives a clean off switch. The response saturates: gain ½ or ¼ looks like stock, 1/16 gives about 42% of the effect, 1/64 about 1%.</li>
+      <li>At ISO 200 it adds edge contrast: with it off, dark dip -16.4% to -12.2%, bright overshoot 9.1% to 7.9%, texture 40.7 to 36.7, noise unchanged (red/white card edges).</li>
+    </ul>
+    <h3>Pyramid</h3>
+    <ul>
+      <li>Merge <code>0x184a80</code> adds each band back (add at <code>0x184b7b</code>, clamp 0xFFFF; 72 calls per export). The level follows from the plane width (3000 px and up = full, 1500-3000 = half, 750-1500 = quarter resolution); the channel from the dispatcher <code>0x15e6e0</code> (r8b, 0 = luma; hookable at <code>0x15e70b</code>).</li>
+      <li>Downsample <code>0x18b290</code>, upsample <code>0x1927b0</code> (120 calls). Per-level filter <code>0x18b4b0</code>: a no-op leaves only the coarsest level plus the finest detail (an embossed look). <code>0x18c690</code> is a large kernel (about 5,800 instructions, once per pass) with no PEN-F counterpart. The rest are probed without a pinned-down role.</li>
+      <li><b>It is the noise reduction.</b> With the merge skipped, flat areas carry about 4× the fine luma noise. The Noise Filter setting does not turn it off (Standard renders the same as Off; High further softens luma texture).</li>
+      <li>It removes about 20% of the finest luma grain and 60-75% of the finest colour grain. <b>Colour has no full-resolution band</b>: its finest band is half resolution, a floor of about 2 px under every colour edge.</li>
+      <li>Band gains (scaled, not capped; capping removes a band's average and fogs the image):</li>
+    </ul>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Change (ISO 100, red/white card edges)</th><th>Result</th></tr></thead>
+      <tbody>
+      <tr><td>Luma half-resolution band ×0.5</td><td class="ok">Dark dip -12.1% to -5.3%, bright overshoot 5.1% to 0.6%: the main source of the dark rim</td></tr>
+      <tr><td>Luma full or quarter band ×0.5</td><td>Less effect on the rim</td></tr>
+      <tr><td>Colour half band ×1.5</td><td class="ok">Pink haze beside red edges roughly halved; flat colour noise 0.13 to 0.19</td></tr>
+      <tr><td>Colour half and quarter bands ×1.5</td><td class="bad">Overshoots into cyan; blue bleeds into white</td></tr>
+      </tbody>
+    </table></div>
+    <p>The pyramid code is shared with the PEN-F engine, so band-gain changes should port to it.</p>
+  </section>
+
+  <section id="colour">
+    <h2>Colour edges</h2>
+    <ul>
+      <li><b>What is seen.</b> On a dark face against bright water, Walnut's colour reaches 50% of its change 1-2 px into the bright side and 90% at 4-5 px, leaving a grey strip; RawTherapee and darktable reach 50% at the luma edge. Red/white card edges, 10-90% in linear light: OM G 3.07 px and R-G 6.75 px; a 100 MP Hasselblad capture scaled to 20 MP gives 3.42 and 4.35 px.</li>
+      <li><b>Cause.</b> Stage dumps show colour (as R:G:B proportions) centred on the luma edge at every stage (-0.4 to +0.05 px) and as wide as the unsharpened luma. The final combine sharpens luma from 4.5 to 1.6 px and passes Cb/Cr through unchanged. RawTherapee and darktable keep colour about as wide, but switch it about 1 px toward the darker side, so the bright side is fully coloured.</li>
+      <li><b>Not the demosaic.</b> Replacing it with RCD leaves the colour 50% point 1.7-1.8 px into the bright side. The pyramid's half-resolution colour widens it further.</li>
+      <li><b>Partial fixes.</b> Adding back the full-resolution colour detail saved before the pyramid restores colour texture (face 0.03 to 0.14-0.27; RawTherapee 0.17, darktable 0.34) but moves the strip only from 59% to 63-66% of the water's colour (RawTherapee 93%, darktable 80%). A luma-guided colour filter cuts patchy colour on card backs (5.2 to 3.4-3.8; Hasselblad 2.8) but pushes the wrong colour into thin lines where three colours meet.</li>
+      <li><b>Magenta fringe on yellow/blue edges</b> comes from the lens CA correction <code>0x177990</code>, which overcorrects at some positions (red +0.30 px from green in the raw, -0.30 px after). Stock hides it under soft rendering and the damper; sharper renders show it. Changing the correction fixes the centre and leaves fringes toward the corners.</li>
+      <li><b>Sharpening without touching colour.</b> Multiplying R, G, B by a luma gain keeps hue but scales chroma, which strengthens CA fringes. Adding the same luma change to R', G', B' after the gamma (<code>0x16b900</code> outputs) leaves Cb/Cr exactly unchanged.</li>
+    </ul>
+  </section>
+
+  <section id="registers">
+    <h2>Registers</h2>
+    <ul>
+      <li>About 11,400 named ISP registers (YC1_*, YC2_*, NR1/NR2_*, FLAT_*, BS_*, TCPL_*, DRZ*, CCA1_* and more); name, register, bit and width are in the descriptor table at <code>0x1d1370</code>. Values are computed per image (ISO, picture mode, sharpness, NR) and written before the run through <code>0x8b8d0</code> (3,928 call sites, name and value); signed values go through <code>0x8bad0</code>. Hooking both lets any written register be logged or overridden by name.</li>
+      <li>An export writes 724 registers at ISO 100 and 972 at ISO 200 (YC1 529, FLAT 248, TCPL 134, CCA1 45, BS 15, EVA 1), in two passes, the first mostly zeros. Some exist but are never written (YC1_RC_FRINGE, YC1_BY_FRINGE, YC1_DIV4ABERRATION, YC1_K1-K9), so an override at write time cannot set them.</li>
+      <li>ISO 100 to 200 changes 26 values, nearly all in YC1: A0-A6 roughly double (301 to 711 and so on), the KX1-6 knots halve, and A, KEDGE, KY*, HCR_KX1/KY1/KA0/KA1 change, plus two black-level and WB values.</li>
+    </ul>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Override (ISO 200 unless noted)</th><th>Result</th></tr></thead>
+      <tbody>
+      <tr><td>YC1_ECLP / ECLN 144 / 384 to 48 / 48</td><td>Dark dip -16.4% to -10.9%, overshoot 9.1% to 2.1%, texture 40.7 to 21.1, thin white lines dimmed: a native edge clip</td></tr>
+      <tr><td>YC1_ECLP 48 only</td><td>Overshoot 9.1% to 2.6%, dip unchanged, texture -17%</td></tr>
+      <tr><td>YC1_ECLN 96 only</td><td>Dip -16.4% to -13.0%, overshoot unchanged, texture -20%</td></tr>
+      <tr><td>YC1_A0-A6 at ISO 100 values, knots left</td><td class="bad">Dark speckle, noise 0.89 to 9.0: A and KX form one curve and must change together</td></tr>
+      <tr><td>YC1_HCR_* at ISO 100 values</td><td>Whole image about 20 levels darker: a tone or range control, not a halo control</td></tr>
+      <tr><td>YC1_DEMO_SEL 1</td><td>Bit-identical to stock</td></tr>
+      <tr><td>YC1_CNRMODE 0</td><td class="bad">Export fails (the engine crashes)</td></tr>
+      <tr><td>YC1_CNR_ALPHA_C 0</td><td>Bit-identical to stock</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Sharpness slider</h3>
+    <p>Of everything written per render, the slider changes only <b>YC1_KEDGE</b> (OM-1 II: -2 = 14, 0 = 34, +2 = 34; OM-3 0 = 36). So -2 still sharpens at 41% of the default. The positive side writes no register: +2 is a separate luma-only unsharp mask, about 0.39 × (Y - blur σ1.5 Y), outside the ISP model.</p>
+    <h3>Measured edges, OM-3 truss crop (about 450 dark-to-sky edges)</h3>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Render</th><th>Edge 10-90%</th><th>Bright overshoot</th><th>Texture (tree / water)</th></tr></thead>
+      <tbody>
+      <tr><td>Workspace stock, Sharpness 0</td><td>2.08 px</td><td>9.4%</td><td>4.42 / 13.20</td></tr>
+      <tr><td>Sharpness -2</td><td>2.41 px</td><td>8.5%</td><td>3.83 / 9.40</td></tr>
+      <tr><td>Detail plane zeroed</td><td>3.39 px</td><td>0.7%</td><td>2.33 / 3.66</td></tr>
+      <tr><td>Detail capped +32 / -80 (10-bit)</td><td>2.54 px</td><td>3.8%</td><td>3.85 / 10.02</td></tr>
+      <tr><td>darktable (reference)</td><td>2.38 px</td><td>0.5%</td><td>4.54 / 11.74</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="approaches">
+    <h2>Patch approaches</h2>
+    <h3>Worked</h3>
+    <ul>
+      <li><b>Replacing the demosaic.</b> After the <code>0x16cca0</code> fork returns (<code>0xea4a9</code>), write a better demosaic's R, G and B over its three output planes, matching the previous tile's last rows above each tile. The damper still runs afterwards on the new planes.</li>
+      <li><b>Deconvolution in place of YC1 sharpening.</b> When <code>0x16b900</code> is dispatched, its args 35-37 are the full-frame linear B, G, R. Richardson-Lucy there (Gaussian PSF), with the YC1 detail scaled to 0 at <code>0xf2eb7</code>, gives sharp edges without the OEM halo. Luma-only deconvolution near σ 0.6 px looked best.</li>
+      <li><b>Low-contrast detail across the FLAT block and pyramid.</b> Save Y after <code>0x169c50</code> (S); at the packer call, with output O and a 3-pass box blur:<br>
+        <span class="m">Y = blur(O) + g·(S - blur(S)) + (1 - g)·(O - blur(O))</span><br>
+        g is a RawTherapee-style contrast mask on O, <span class="m">1/(1 + e^(16 - 16c/t))</span>, with c from the four central differences, blurred slightly. A fixed threshold t suits one ISO only; t proportional to the 10th percentile of mid-tone contrast (about 7.7×, clamped) follows image noise across ISO.</li>
+      <li><b>Full-resolution colour detail</b> added back across the pyramid with the same two hooks.</li>
+      <li><b>Small unsharp mask after deconvolution</b>, faded by 1/(1 + (C/C0)²) with local contrast C, lifts low-contrast edges and leaves strong edges without halos.</li>
+    </ul>
+    <h3>Did not work</h3>
+    <ul>
+      <li>Capping or replacing the edge tone LUT in <code>0x16ffa0</code>: either soft overall or a "selective focus" look.</li>
+      <li>Clamps at the detail mixer <code>0x170930</code>: no better than the slider's negative side.</li>
+      <li>Capping pyramid bands instead of scaling them: fog.</li>
+      <li>A fixed bright-side cap on the detail: dims thin white lines, which then read as blue or pink. A cap scaled by headroom avoids this.</li>
+      <li>Luma-guided colour filtering on the output: errors at three-colour junctions.</li>
+    </ul>
+  </section>
+
+  <section id="hooks">
+    <h2>Notes for hook writers</h2>
+    <ul>
+      <li><code>_vcomp_fork</code> thunk <code>0x192c28</code> (IAT <code>0x19c490</code>, r8 = kernel): one place to log or intercept every kernel dispatch.</li>
+      <li>IAT: GetProcAddress <code>0x19c018</code>, GetModuleHandleW <code>0x19c070</code>. They are easy to swap by mistake.</li>
+      <li>After <code>0x169c50</code> (fork site <code>0xb9c64</code>; hook at <code>0xb9c78</code>, rsp 16-byte aligned): container = [rdi], width = [rsp+0xc0], height = [rsp+0xa4]. Plane ids at container <code>+0xc8</code>, <code>+0xc9</code>, <code>+0xca</code> (Y first); descriptor at <code>+id·48</code>, row table at <code>+0x10</code> (24-byte entries, row pointer first), bit depth at <code>+0x28</code> (16).</li>
+      <li>Packer call <code>0x4a2d0</code>: rcx = self, rdx = planes, width = [self+0x1c0], height = [self+0x1c4].</li>
+      <li>The processing area is larger than the output (OM-3: 5312×4016 vs 5184×3888; another file 5376×4080 with a 96-px offset), so a copy saved before the FLAT block has to be aligned to the output by search. Sensor position = output + (13, 12) (YC1_START_H/V = 12).</li>
+      <li>After an export Workspace renders previews as small as 296×738. Code that assumes full frames must skip small ones and keep every crop inside the image, and must not reuse a copy saved from another render.</li>
+      <li>A crop export still develops the whole frame. An export with the camera connected is rendered by the camera (sharper), not by Walnut. JPEG exports subsample chroma 4:2:2, so measure on TIFF.</li>
+    </ul>
+  </section>
+
+  <section id="firmware">
+    <h2>Camera firmware cross-reference</h2>
+    <ul>
+      <li><b>E-P7 (Caduceus, docs/SHARPENING_OFF.md).</b> The sharpening stage writes one ISP word, byte0 | byte1 &lt;&lt; 8 | gain &lt;&lt; 16 = Walnut register 0x413 (YC1_EDGE_STRENGTH, YC1_A coring, YC1_KEDGE). Gain 36 at Sharpness 0, 15 at -2 (Workspace: OM-3 36; OM-1 II 34 to 14). Byte 1 rises with ISO as YC1_A does (5 to 8 at ISO 200). +1 and +2 leave the gain at 36. The following words (0x414 ECLP/ECLN, 0x415 to 0x420 ESVX/ESVY) are fixed constants from firmware tables. Sharpness off = gain 0 = KEDGE 0.</li>
+      <li><b>PEN-F 3.1 (OLY_E_122_3101, main block 0x403a0000).</b> YW at +0x5f834e, BW2 +0x5f8362, BW1 +0x5f8376, GW +0x5f838a (X bytes, Y bytes, A u16; values identical to Walnut's ISO 100 registers), two more 5-segment tables at +0x5f839e and +0x5f83b2, four tone curves (KX/KY/A0-7, low and high ISO pairs) at +0x5f83c6, +0x5f83f2, +0x5f841e, +0x5f844a. The ECLP/ECLN word 0x01800090 (144 / 384) appears as a code immediate at six aligned sites (for example +0x5b4c58); not traced.</li>
+      <li><b>OM-3 1.1 (OLY_E_147_1100; CPU address = offset + 0x60021020).</b> Sharpness gain table (u16 0, 16, 64, 112, 184, 256 ...) at 0x606bee8c; class base tables 6,5,4,4,6,7 at 0x606bee80 and 5,5,4,4,5,6 at 0x606bee86; index = class base + Sharpness (0-10), through the helper near 0x60513d10. Per-ISO bytes over 12 ISO steps: YC1_A 5, 8, 10, 12, 11, 17, 17, 24, 27, 27, 27, 27 at 0x606bedfc and KEDGE 36, 35, 33, 32, 31, 35, 27, 22, 18, 18, 18, 18 at 0x606bee08 (matching Workspace's 36/5 at ISO 100 and 35/8 at ISO 200), read by code at 0x604fa0f2 to 0x604fbe40. Direction tables at 0x606bed08 and a second set at 0x606ad0ae. ECLP/ECLN as <code>fc cc 90 00 80 01</code> (mov 0x01800090, d0) at 0x60513edd; not traced. The tone curve is not stored as a table.</li>
+    </ul>
+  </section>
+
+  <section id="pomegranate">
+    <h2>PEN-F engine: OlyPomegranate.dll</h2>
+    <p>The PEN-F develops in OlyPomegranate.dll, not Walnut (37 kernels, 418 dispatches at ISO 200, no FLAT block). "Same" = identical normalised instruction sequences, callees included, apart from constants.</p>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Stage</th><th>Walnut</th><th>Pomegranate</th><th>Relation</th></tr></thead>
+      <tbody>
+      <tr><td>Setup</td><td class="m">0x184800 0x165d00</td><td class="m">0x11bd20 0x11bc60</td><td class="ok">Same</td></tr>
+      <tr><td>Lens/CA</td><td class="m">0x177990</td><td class="m">0x1271b0</td><td>Related (61%)</td></tr>
+      <tr><td>Tile start</td><td class="m">0x173750 0x16c9e0</td><td class="m">0x1270a0 0x126e90 (+0x126fb0)</td><td class="ok">Same</td></tr>
+      <tr><td>Demosaic, damper, first detail steps</td><td class="m">0x16ffa0 0x16cca0 0x16efd0 0x16f8b0 0x1700e0</td><td class="m">0x11f040 0x1209e0 0x1205a0 0x120e50 0x1213a0</td><td class="bad">Different: the generation-specific core</td></tr>
+      <tr><td>Later detail steps</td><td class="m">0x170730 0x1717f0 0x171b90 0x171600</td><td class="m">0x121a20 0x122ad0 0x122e70 0x1228e0</td><td class="ok">Same</td></tr>
+      <tr><td></td><td class="m">0x171960 0x170930 0x170ed0</td><td class="m">0x122c40 0x121c20 0x122180</td><td>Close (87%, 90%, 60%)</td></tr>
+      <tr><td>Colour, final combine</td><td class="m">0x1762c0 ... 0x169c50</td><td class="m">0x123520 0x123740 0x125020 0x11ead0</td><td class="bad">Different, shorter; no twin of 0x1722c0</td></tr>
+      <tr><td>FLAT block</td><td class="m">0x17c8d0 ... 0x169780</td><td></td><td class="bad">Walnut only</td></tr>
+      <tr><td>Pyramid</td><td class="m">0x18a520 ... 0x184a80 0x165dc0</td><td class="m">0x12ae40 ... 0x12acd0 0x11bfa0</td><td class="ok">Same code, fewer downsample steps per pass</td></tr>
+      <tr><td></td><td class="m">0x18b4b0</td><td class="m">0x12bdd0</td><td>Modified (85%)</td></tr>
+      <tr><td></td><td class="m">0x18c690 0x1923d0</td><td class="m">none, 0x12d340</td><td class="bad">0x18c690 is Walnut only</td></tr>
+      <tr><td>Output</td><td class="m">0x164230</td><td class="m">0x11a170</td><td class="ok">Same</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="batch">
+    <h2>cmdBatch.exe export protocol (Workspace 2.5W)</h2>
+    <p>Exports run in a separate process, <code>cmdBatch.exe /type:"Export"</code>, that loads OlyWalnut.dll. Jobs arrive over named pipes; edit settings come from a shared-memory block, not from Workspace's stored edits.</p>
+    <ol>
+      <li>Client to <code>OlyBatchCommunicator_Export</code>: 524 bytes, job ID (UTF-16) at 0; 4-byte ack.</li>
+      <li>Client to <code>OlyBatchCommunicator_Edit_INI_&lt;id&gt;</code> (cmdBatch is the server): 2656 bytes; ID at 0, ORF path at 520, output path at 1040, "OM Workspace 2.5W" at 2080, 56 bytes of flags at 2600; 4-byte ack.</li>
+      <li>cmdBatch to <code>BatchHelper_&lt;id&gt;</code>: 12-byte progress records (percent, 100, 1), each answered with continue = 1; ends with 12 zero bytes.</li>
+      <li>cmdBatch to <code>OlyBatchCommunicator_Export_Result_&lt;id&gt;</code>: 12-byte result; 4-byte ack.</li>
+    </ol>
+    <p>Shared memory <code>SCRIPT_MEM_NAME</code> (the long-lived <code>/type:"Edit"</code> preview process uses <code>CACHE_MEM_NAME</code>) holds an "FVER" block: entry 0x11 = crop (flag, x, y, w, h as u16 from byte 25); entry 0x84 = Sharpness (on, value, 0); entry 0x20 = 02 00 (meaning unknown). Output is an uncompressed 16-bit TIFF of the crop. Crop origin to sensor: (+13, +12); CFA RGGB at even/even.</p>
+  </section>
+
+  <section id="open">
+    <h2>Open questions</h2>
+    <ul>
+      <li>How much low-contrast loss comes from the FLAT block versus the pyramid: a save point between <code>0x169780</code> and <code>0x18a520</code> would separate them.</li>
+      <li>Colour placement: moving the colour transition toward the darker side, as RawTherapee and darktable do, probably needs luma-guided colour reconstruction before the final combine.</li>
+      <li>A limiter that clamps base + detail to the local range of the clean base at <code>0xf2e80</code> could remove halos without capping texture. Untested.</li>
+      <li>Not characterised: <code>0x173750</code>, <code>0x16c9e0</code>, <code>0x184670</code>, <code>0x165dc0</code>, <code>0x1923d0</code>, and the individual FLAT kernels.</li>
+      <li>Firmware: trace the ECLP/ECLN immediates on PEN-F and OM-3, and map Pomegranate's front block (<code>0x11f040</code> onward).</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>
