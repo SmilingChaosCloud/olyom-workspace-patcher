@@ -6,7 +6,11 @@ A browser-based patcher for OlyWalnut.DLL the file which handles the rendering o
 Experimental proof of concept.
 Discussion thread at DPReview forums.
 
-Feel free to adapt/modify this work to other Workspace versions and to other DLLs which handle other generations of OM System / Olympus cameras.
+Access at:
+
+https://SmilingChaosCloud.github.io/olyom-workspace-patcher/
+
+Feel free to adapt/modify this work to other Workspace versions and to other DLLs which handle other generations of OM System / Olympus cameras. Research.html is a messy AI maintained record of the reverse engineering which will help with getting started if you want to expand on this project's scope/functionality.
 
 No DLL files are included.
 
